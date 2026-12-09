@@ -339,6 +339,8 @@ class BaseCoatingPolarized(BaseCoating, ABC):
         aoi = self._compute_aoi(rays, nx, ny, nz)
         jones = self.jones.calculate_matrix(rays, reflect=False, aoi=aoi)
         rays.update(jones)
+        if isinstance(rays, PolarizedRays):
+            rays.attenuate(self.jones.transmitted_power_factor(rays, aoi))
         return rays
 
     def to_dict(self) -> dict[str, Any]:  # pragma: no cover
@@ -629,6 +631,15 @@ class JonesThinFilm(BaseJones):
             jones[:, 2, 2] = 1
 
         return jones
+
+    def transmitted_power_factor(self, rays, aoi=None):
+        """Re(n_s cos(theta_t)) / (n_0 cos(theta_i)) into the substrate."""
+        wl_um = be.atleast_1d(rays.w)
+        th = be.atleast_1d(aoi if aoi is not None else be.zeros_like(rays.w))
+        n0 = _incident_index(self.stack.incident_material, wl_um)
+        ns = _complex_index(self.stack.substrate_material, wl_um)
+        cos_t = be.sqrt(1 - (n0 * be.sin(th) / ns) ** 2)
+        return be.real(ns * cos_t) / (n0 * be.cos(th))
 
     def _coeffs_amp(
         self, wl_um: be.ndarray, th_rad: be.ndarray, pol: str, reflect: bool

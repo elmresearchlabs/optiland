@@ -53,6 +53,25 @@ class BaseJones(ABC):
         """
         return be.tile(be.eye(3), (be.size(rays.x), 1, 1))  # pragma: no cover
 
+    def transmitted_power_factor(
+        self, rays: RealRays, aoi: be.ndarray = None
+    ) -> be.ndarray:
+        """Ray power factor of a transmission beyond the Jones amplitudes.
+
+        The Jones matrix maps field amplitudes. A ray passing into another
+        medium carries power |E|^2 Re(n2 cos(theta_t)) / (n1 cos(theta_i))
+        relative to the incident ray, so that R + T = 1. Elements that do not
+        change the medium return 1.
+
+        Args:
+            rays (RealRays): Object representing the rays.
+            aoi (be.ndarray, optional): Angle of incidence. Defaults to None.
+
+        Returns:
+            be.ndarray: Shape (N,) intensity factor.
+        """
+        return be.ones_like(rays.x)
+
 
 class JonesFresnel(BaseJones):
     """Class representing the Jones matrix for Fresnel calculations.
@@ -88,27 +107,7 @@ class JonesFresnel(BaseJones):
             be.ndarray: The calculated Jones matrix.
 
         """
-        # the medium after the surface may absorb: its complex index n + ik
-        # enters the Fresnel coefficients. The incident medium is taken as
-        # lossless, as in the thin-film stack; with its k the angle of
-        # incidence would be complex.
-        n1 = _incident_index(self.material_pre, rays.w)
-        n2 = _complex_index(self.material_post, rays.w)
-
-        # precomputations for speed
-        cos_theta_i = be.cos(aoi)
-        n = n2 / n1
-        # root = n cos(theta_t). Im(n^2) = 2 n k is not negative in a passive
-        # medium; it is written as +|2 n k| so that a lossless medium keeps a
-        # +0 imaginary part, and the principal square root gives Im(root) >= 0:
-        # the wave that decays into an absorbing medium, and the evanescent
-        # wave at total internal reflection, as before.
-        n_re = be.real(n)
-        n_im = be.imag(n)
-        radicand = be.to_complex(n_re**2 - n_im**2 - be.sin(aoi) ** 2) + 1j * be.abs(
-            2 * n_re * n_im
-        )
-        root = be.sqrt(radicand)
+        n, cos_theta_i, root = self._n_cos_theta_t(rays, aoi)
 
         # compute fresnel coefficients & compute jones matrices
         jones_matrix = be.to_complex(be.zeros((be.size(rays.x), 3, 3)))
@@ -131,6 +130,40 @@ class JonesFresnel(BaseJones):
             jones_matrix[:, 2, 2] = 1
 
         return jones_matrix
+
+
+    def _n_cos_theta_t(self, rays, aoi):
+        """Relative index n = n2 / n1, cos(theta_i) and root = n cos(theta_t)."""
+        # the medium after the surface may absorb: its complex index n + ik
+        # enters the Fresnel coefficients. The incident medium is taken as
+        # lossless, as in the thin-film stack; with its k the angle of
+        # incidence would be complex.
+        n1 = _incident_index(self.material_pre, rays.w)
+        n2 = _complex_index(self.material_post, rays.w)
+
+        # precomputations for speed
+        cos_theta_i = be.cos(aoi)
+        n = n2 / n1
+        # root = n cos(theta_t). Im(n^2) = 2 n k is not negative in a passive
+        # medium; it is written as +|2 n k| so that a lossless medium keeps a
+        # +0 imaginary part, and the principal square root gives Im(root) >= 0:
+        # the wave that decays into an absorbing medium, and the evanescent
+        # wave at total internal reflection, as before.
+        n_re = be.real(n)
+        n_im = be.imag(n)
+        radicand = be.to_complex(n_re**2 - n_im**2 - be.sin(aoi) ** 2) + 1j * be.abs(
+            2 * n_re * n_im
+        )
+        root = be.sqrt(radicand)
+        return n, cos_theta_i, root
+
+    def transmitted_power_factor(self, rays, aoi=None):
+        """Re(n2 cos(theta_t)) / (n1 cos(theta_i)): the power transmittance is
+        |t|^2 times this factor for s, and for p when the medium after the
+        surface does not absorb (with absorption, p differs by O((k/n)^2)).
+        It is 0 at total internal reflection."""
+        _, cos_theta_i, root = self._n_cos_theta_t(rays, aoi)
+        return be.real(root) / cos_theta_i
 
 
 class JonesLinearPolarizer(BaseJones):

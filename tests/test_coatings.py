@@ -178,8 +178,9 @@ class TestFresnelCoating:
         rays_after = coating.transmit(rays_parallel_polarized, nx, ny, nz)
         rays_after.update_intensity(state)
 
+        # ray power after the surface is the power transmittance T = 1 - R
         R = ((1.5 - 1.0) / (1.5 + 1.0)) ** 2
-        assert be.allclose(rays_after.i * 1.5, (1 - R) * i_before)
+        assert be.allclose(rays_after.i, (1 - R) * i_before)
 
     @staticmethod
     def _field_after(coating, k, reflect):
