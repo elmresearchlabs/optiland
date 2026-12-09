@@ -199,6 +199,46 @@ class TestFresnelCoating:
         k_out = np.array([be.to_numpy(v)[0] for v in (ray.L, ray.M, ray.N)])
         return be.to_numpy(ray.p)[0], k_out
 
+    @pytest.mark.parametrize(
+        "n1, n2, deg", [(1.0, 1.5, 30), (1.0, 1.5, 60), (1.5, 1.0, 30), (1.5, 1.0, 40)]
+    )
+    @pytest.mark.parametrize("state", ["H", "V"])
+    def test_ray_power_conserved_at_interface(self, set_test_backend, n1, n2, deg, state):
+        """Energy conservation at a lossless interface: the reflected and the
+        transmitted ray carry the incident power, R + T = 1, with T the
+        closed-form transmittance |t|^2 n2 cos(theta_t) / (n1 cos(theta_i))
+        (V is s and H is p for a ray in the x-z plane)."""
+        coating = coatings.FresnelCoating(
+            materials.IdealMaterial(n=n1), materials.IdealMaterial(n=n2)
+        )
+        th = np.radians(deg)
+        nx, ny, nz = be.zeros(1), be.zeros(1), be.ones(1)
+        power = {}
+        for reflect in (True, False):
+            ray = rays.PolarizedRays(
+                *(be.zeros(1),) * 3,
+                *(be.array([c]) for c in (np.sin(th), 0.0, np.cos(th))),
+                be.ones(1),
+                be.ones(1),
+            )
+            if reflect:
+                ray.reflect(nx, ny, nz)
+                coating.reflect(ray, nx, ny, nz)
+            else:
+                ray.refract(nx, ny, nz, n1, n2)
+                coating.transmit(ray, nx, ny, nz)
+            ray.update_intensity(rays.create_polarization(state))
+            power[reflect] = be.to_numpy(ray.i)[0]
+
+        c1 = np.cos(th)
+        c2 = np.sqrt(1 - (n1 * np.sin(th) / n2) ** 2)
+        if state == "V":
+            t = 2 * n1 * c1 / (n1 * c1 + n2 * c2)
+        else:
+            t = 2 * n1 * c1 / (n2 * c1 + n1 * c2)
+        assert_allclose(power[True] + power[False], 1.0, atol=1e-12)
+        assert_allclose(power[False], t**2 * n2 * c2 / (n1 * c1), atol=1e-12)
+
     @pytest.mark.parametrize("reflect", [True, False])
     def test_field_matches_closed_form(self, set_test_backend, reflect):
         """The 3D field after the surface is the closed-form Fresnel field, with
