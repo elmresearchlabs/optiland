@@ -9,6 +9,7 @@ import pytest
 
 import optiland.backend as be
 from optiland.coatings import PolarizerCoating, SimpleCoating
+from optiland.materials import IdealMaterial
 from optiland.optic import Optic
 from optiland.rays import PolarizedRays, create_polarization
 from tests.utils import assert_allclose
@@ -78,3 +79,35 @@ def test_rotating_ray_keeps_field_transverse_and_power_fixed(
     direction = be.stack([rays.L, rays.M, rays.N], axis=1)
     assert_allclose(be.sum(field * direction, axis=1), [0], atol=1e-14)
     assert_allclose(be.sum(be.abs(field) ** 2, axis=1), [1])
+
+
+def test_undeflected_rays_keep_field_transverse(set_test_backend):
+    """At a tilted face between equal indices the rays are not deflected, so
+    k0 x k1 is rounding noise; the exit field must stay transverse."""
+    optic = Optic()
+    optic.surfaces.add(index=0, thickness=5, material=IdealMaterial(n=1.5))
+    optic.surfaces.add(
+        index=1,
+        thickness=5,
+        rx=math.radians(65),
+        material=IdealMaterial(n=1.5),
+        coating="fresnel",
+    )
+    optic.surfaces.add(index=2, material=IdealMaterial(n=1.5))
+    rng = np.random.default_rng(1)
+    k = rng.uniform(-0.3, 0.3, (200, 3))
+    k[:, 2] = 1
+    k = k / np.linalg.norm(k, axis=1)[:, None]
+    zeros = np.zeros(200)
+    rays = PolarizedRays(
+        *[
+            be.array(v)
+            for v in (zeros, zeros, zeros - 1, *k.T, zeros + 1, zeros + 0.55)
+        ]
+    )
+    optic.surfaces.trace(rays, skip=1)
+    direction = be.stack([rays.L, rays.M, rays.N], axis=1)
+    for state in ("H", "V"):
+        field = rays.get_exit_fields(create_polarization(state))[0]
+        assert_allclose(be.sum(field * direction, axis=1), 0, atol=1e-14)
+        assert_allclose(be.sum(be.abs(field) ** 2, axis=1), 1, atol=1e-12)
