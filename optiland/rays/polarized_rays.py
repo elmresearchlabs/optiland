@@ -239,6 +239,10 @@ class PolarizedRays(RealRays):
         """
         # find s-component
         s = be.cross(k0, k1)
+        # A ray that is not deflected (k1 = k0 up to rounding, e.g. between
+        # equal indices) gives a cross product of rounding noise that need not
+        # be normal to k0; remove its k0 component to keep the frames orthonormal.
+        s = s - be.unsqueeze_last(be.sum(s * k0, axis=1)) * k0
         mag = be.linalg.norm(s, axis=1)
 
         # handle case when mag = 0 (i.e., k0 parallel to k1)
